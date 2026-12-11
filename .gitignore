@@ -1,0 +1,13 @@
+# local secrets
+.env
+*.env.local
+
+# python
+.venv/
+__pycache__/
+.pytest_cache/
+
+# editors / OS
+.idea/
+.vscode/
+.DS_Store

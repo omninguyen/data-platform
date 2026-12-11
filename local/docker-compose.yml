@@ -1,0 +1,136 @@
+# Local development stack for the data platform.
+# Currently: the object storage layer only (SeaweedFS in S3-only mode).
+#
+#   client ──► s3 (:8333, the only port meant for clients)
+#                │ gRPC
+#                ▼
+#              filer (gRPC only, -disableHttp) ──► postgres (filer store)
+#                │
+#   s3/filer ──► volume ◄──► master
+#
+# Usage: see the Makefile at the repository root (make up / make test / make down).
+
+name: data-platform
+
+x-seaweedfs-image: &swfs-image chrislusf/seaweedfs:${SEAWEEDFS_VERSION:-4.57}
+
+# JWT keys protect volume servers: a write or read on a volume server needs a
+# token signed with these keys. All SeaweedFS components must share them.
+x-seaweedfs-security-env: &swfs-security-env
+  WEED_JWT_SIGNING_KEY: ${SWFS_JWT_SIGNING_KEY:-local-dev-only-write-key}
+  WEED_JWT_SIGNING_READ_KEY: ${SWFS_JWT_SIGNING_READ_KEY:-local-dev-only-read-key}
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: seaweedfs_filer
+      POSTGRES_USER: seaweedfs
+      POSTGRES_PASSWORD: ${SWFS_FILER_DB_PASSWORD:-local-dev-only}
+      # C collation = byte order, which is the order S3 ListObjects must return.
+      # With a locale collation the filer falls back to a slow COLLATE "C" sort.
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U seaweedfs -d seaweedfs_filer"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  master:
+    image: *swfs-image
+    command: >
+      master
+      -ip=master -ip.bind=0.0.0.0 -port=9333
+      -mdir=/data
+      -volumeSizeLimitMB=1024
+      -defaultReplication=000
+    environment:
+      <<: *swfs-security-env
+    volumes:
+      - master-data:/data
+    ports:
+      - "127.0.0.1:9333:9333" # master UI, local debugging only
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O-", "http://localhost:9333/cluster/status"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  volume:
+    image: *swfs-image
+    command: >
+      volume
+      -ip=volume -ip.bind=0.0.0.0 -port=8080
+      -master=master:9333
+      -dir=/data -max=0
+      -dataCenter=dc1 -rack=rack1
+    environment:
+      <<: *swfs-security-env
+    volumes:
+      - volume-data:/data
+    depends_on:
+      master:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O-", "http://localhost:8080/status"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  filer:
+    image: *swfs-image
+    # The filer is internal: it is the S3 metadata store, never a file-system
+    # endpoint. HTTP is off, so only the gRPC API (port 18888) is served.
+    command: >
+      filer
+      -ip=filer -ip.bind=0.0.0.0 -port=8888
+      -master=master:9333
+      -disableHttp
+      -disableDirListing
+    environment:
+      <<: *swfs-security-env
+      WEED_LEVELDB2_ENABLED: "false"
+      WEED_POSTGRES2_ENABLED: "true"
+      WEED_POSTGRES2_HOSTNAME: postgres
+      WEED_POSTGRES2_PORT: "5432"
+      WEED_POSTGRES2_USERNAME: seaweedfs
+      WEED_POSTGRES2_PASSWORD: ${SWFS_FILER_DB_PASSWORD:-local-dev-only}
+      WEED_POSTGRES2_DATABASE: seaweedfs_filer
+      WEED_POSTGRES2_SSLMODE: disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+      volume:
+        condition: service_healthy
+
+  s3:
+    image: *swfs-image
+    # The built-in Iceberg REST catalog and Lance endpoints are turned off:
+    # the catalog is an external service (see docs/adr/0001).
+    command: >
+      s3
+      -filer=filer:8888
+      -ip.bind=0.0.0.0 -port=8333
+      -config=/etc/seaweedfs/s3.json
+      -port.iceberg=0
+      -port.lance=0
+    environment:
+      <<: *swfs-security-env
+    volumes:
+      - ./config/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
+    ports:
+      - "127.0.0.1:8333:8333"
+    depends_on:
+      - filer
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O-", "http://localhost:8333/healthz"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+
+volumes:
+  postgres-data:
+  master-data:
+  volume-data:

@@ -1,0 +1,22 @@
+{
+  "identities": [
+    {
+      "name": "platform-admin",
+      "credentials": [
+        { "accessKey": "local-admin", "secretKey": "local-admin-secret-DEV-ONLY" }
+      ],
+      "actions": ["Admin", "Read", "List", "Tagging", "Write"]
+    },
+    {
+      "name": "lake-engine",
+      "credentials": [
+        { "accessKey": "local-engine", "secretKey": "local-engine-secret-DEV-ONLY" }
+      ],
+      "actions": [
+        "Read:lake-warehouse", "List:lake-warehouse", "Write:lake-warehouse", "Tagging:lake-warehouse",
+        "Read:lake-landing", "List:lake-landing",
+        "Read:lake-scratch", "List:lake-scratch", "Write:lake-scratch"
+      ]
+    }
+  ]
+}
