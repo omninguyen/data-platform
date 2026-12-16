@@ -73,7 +73,7 @@ Các thành phần chính:
 
 | Nhóm | Bảng | Ghi chú cho LLM / ontology |
 |---|---|---|
-| Nghệ sĩ | `artist`, `artist_type`, `gender`, `artist_alias` | `artist.type` → Person/Group/Orchestra/Choir…; ngày tháng tách `begin_date_year/month/day` |
+| Nghệ sĩ | `artist`, `artist_type`, `gender`, `artist_alias`, `artist_gid_redirect` | `artist.type` → Person/Group/Orchestra/Choir…; ngày tháng tách `begin_date_year/month/day` |
 | Ghi danh nghệ sĩ | `artist_credit`, `artist_credit_name` | **Bẫy lớn**: recording/release/release_group/track không trỏ thẳng tới `artist` mà qua `artist_credit` |
 | Khu vực | `area`, `area_type`, `iso_3166_1`, `country_area`, `l_area_area`, `area_ancestor`* | Phân cấp thành phố → tỉnh → quốc gia |
 | Hãng đĩa | `label`, `label_type`, `label_alias` | |
@@ -123,7 +123,7 @@ SELECT ?item ?mbid ?labelVi ?aliasVi ?labelEn ?descVi WHERE {
 
 Bảng kết quả `ext.artist_alias_vi(artist_id, alias, source='wikidata', qid, is_label)` nối với `artist.gid = mbid`. Giá trị lớn nhất nằm ở **nghệ sĩ nước ngoài có tên Hán-Việt** (ví dụ Châu Kiệt Luân ↔ Jay Chou / 周杰倫, Đặng Lệ Quân ↔ Teresa Teng): MusicBrainz gần như không có các tên này, nên đây là nhóm câu hỏi kiểm tra rõ đóng góp của bí danh tiếng Việt.
 
-Cho phần mở rộng (§9) cần thêm thuộc tính: `P31` (instance of), `P21` (giới tính), `P27` (quốc tịch), `P569/P570` (sinh/mất), `P571` (thành lập), `P463/P527` (thành viên), `P106` (nghề nghiệp) — **không** dùng `P434` làm đặc trưng.
+Cho phần mở rộng (§9) cần thêm: item **không có** `P434` nhưng có nhãn `vi`; nhãn/bí danh `en` và ngôn ngữ gốc (`zh`, `ja`, `ko`…); thuộc tính `P31`, `P106`, `P21`, `P27`, `P495`/`P740` (xuất xứ nhóm), `P569/P570`, `P571`, `P463/P527`, và `P297` (mã ISO) của quốc gia. **Không** dùng `P434` làm đặc trưng.
 
 ---
 
@@ -480,43 +480,171 @@ Phương án nếu thiếu thời gian: Streamlit + `streamlit-agraph` cho đồ
 
 ## 9. Mở rộng: Phân giải thực thể nghệ sĩ Wikidata ↔ MusicBrainz
 
-### 9.1 Thiết lập
-- **Tập Wikidata**: item là người/nhóm nhạc (`P31` ∈ {Q5 + `P106` liên quan âm nhạc, Q215380 nhóm nhạc, …}), ưu tiên có nhãn `vi`; gồm cả item có và không có `P434`.
-- **Đáp án**: cặp (QID, MBID) từ `P434` của các item có P434. Chia train/dev/test theo QID. **Ẩn P434** khi tạo đặc trưng.
-- **Ràng buộc 1–1**: một QID khớp tối đa một nghệ sĩ MB và ngược lại (gán tham lam theo điểm hoặc Hungarian trong từng block).
+### 9.1 Bài toán
+- **Đầu vào**: tập bản ghi nghệ sĩ Wikidata *W* và toàn bộ nghệ sĩ MusicBrainz *M*.
+- **Đầu ra**: với mỗi item `w ∈ W`, hoặc một nghệ sĩ `m ∈ M` khớp với nó, hoặc **NIL** (không có trong MB). Ràng buộc 1–1: mỗi `m` khớp tối đa một `w`.
+- **Mục đích**: (1) so sánh luật / embedding / học máy, có và không có đặc trưng ontology; (2) sinh bí danh tiếng Việt mới cho nghệ sĩ mà Wikidata chưa gắn P434.
 
-### 9.2 Pipeline
+### 9.2 Dữ liệu và đáp án
 
-```mermaid
-flowchart LR
-  W[Bản ghi Wikidata] --> B[Blocking]
-  M[Bản ghi MusicBrainz] --> B
-  B --> F[Trích đặc trưng<br/>chuỗi / embedding / ontology]
-  F --> C[Bộ so khớp<br/>luật · embedding · ML]
-  C --> A[Ràng buộc 1–1 + ngưỡng]
-  A --> E[Đánh giá P/R/F1]
-  A --> ENR[Bổ sung bí danh vi<br/>ext.artist_alias_vi_er]
+**Hai nhóm item Wikidata**
+
+| Nhóm | Định nghĩa | Dùng để |
+|---|---|---|
+| *Có nhãn* (L) | item nghệ sĩ có `P434` | train / dev / test, đáp án từ P434 |
+| *Chưa nhãn* (U) | item nghệ sĩ có nhãn `vi`, **không** có `P434` | bổ sung bí danh (§9.8), không có đáp án tự động |
+
+Item nghệ sĩ: `P31 = Q5` và `P106` thuộc nhóm nghề âm nhạc (ca sĩ, nhạc sĩ, nhạc công…), hoặc `P31` thuộc nhóm nhạc/dàn nhạc/hợp xướng (Q215380 và các lớp con qua `P279*`).
+
+Ngoài nhãn `vi`, lấy thêm nhãn và bí danh `en` cùng ngôn ngữ gốc (`zh`, `ja`, `ko`…). Đây là cầu nối duy nhất cho các cặp kiểu *Châu Kiệt Luân* ↔ `周杰倫`, vì tên Hán-Việt và tên gốc không giống nhau về mặt chuỗi.
+
+**Làm sạch đáp án P434**
+
+| Tình huống | Xử lý |
+|---|---|
+| MBID trỏ tới nghệ sĩ đã bị gộp | Tra `artist_gid_redirect` (thêm bảng này vào ETL) để lấy nghệ sĩ hiện hành |
+| MBID không còn tồn tại | Bỏ cặp |
+| Một item có nhiều P434, sau khi tra redirect vẫn ra nhiều nghệ sĩ | Gắn cờ `multi_gold`, loại khỏi test 1–1, chấp nhận bất kỳ MBID nào khi phân tích |
+| Nhiều item cùng trỏ tới một MBID (item trùng trên Wikidata) | Gắn cờ `dup_item`, loại khỏi test |
+| P434 sai | Kiểm tra thủ công ngẫu nhiên 100 cặp, báo cáo tỷ lệ sai làm sai số nền của đáp án |
+
+**Chống rò rỉ đáp án**
+- Không dùng P434 làm đặc trưng.
+- Phía MB chỉ dùng tên và bí danh gốc của MusicBrainz. Không dùng `ext.artist_alias_vi`, vì bảng này sinh ra từ chính P434.
+- Không dùng quan hệ URL Wikidata trong MusicBrainz (`l_artist_url`); bảng này vốn không nằm trong lát cắt.
+
+**Chia tập và phân tầng**
+- Chia L theo QID thành train 60% / dev 20% / test 20%.
+- Phân tầng test theo bốn trục, để báo cáo F1 theo từng tầng:
+  1. *Độ mơ hồ*: số nghệ sĩ MB có cùng khóa tên chuẩn hóa (1, 2–5, >5).
+  2. *Độ nổi tiếng*: số bản thu trong MB (0, ít, nhiều).
+  3. *Độ đầy đủ thông tin*: số thuộc tính so sánh được ở cả hai phía (năm, quốc gia, giới tính, thành viên).
+  4. *Chữ viết*: tên MB là chữ Latin hay không; nhãn `vi` có trùng tên MB sau chuẩn hóa hay không.
+- **Mô phỏng NIL**: với 20% item test, xóa nghệ sĩ đáp án khỏi *M* khi chạy. Hệ thống đúng nếu trả NIL. Nhờ vậy đo được khả năng "biết khi nào không khớp", điều mà nhóm U đòi hỏi.
+
+### 9.3 Bản ghi chuẩn hóa
+
+Hai nguồn được đưa về cùng một dạng bản ghi; ánh xạ thuộc tính lấy từ ontology:
+
+```python
+class ArtistRecord(BaseModel):
+    source: Literal["wd", "mb"]
+    id: str                          # QID hoặc artist.id
+    names: list[Name]                # text, norm, ascii, lang, kind (label/alias/sort_name)
+    kind: Literal["person", "group", "orchestra", "choir", "other"] | None
+    gender: str | None
+    begin_year: int | None           # năm sinh hoặc năm thành lập
+    end_year: int | None
+    countries: set[int]              # tập area.id cấp quốc gia
+    related_names: set[str]          # thành viên / nhóm đã tham gia, đã chuẩn hóa
+    popularity: float                # log(số bản thu) hoặc log(số sitelink)
 ```
 
-**Blocking** (đo *pair completeness* và *reduction ratio*):
-- khóa tên chuẩn hóa không dấu (và sắp xếp token),
-- q-gram/MinHash LSH trên tên + bí danh,
-- ANN embedding top-k (k = 10–50).
-Hợp các block.
+| Thuộc tính | Wikidata | MusicBrainz (qua ontology) |
+|---|---|---|
+| `kind` | `P31` (Q5 → person, Q215380 → group…) | `artist.type` → `artist_type.name` |
+| `gender` | `P21` | `artist.gender` → `gender.name` |
+| `begin_year` | `P569` (người), `P571` (nhóm); chỉ lấy khi độ chính xác ≥ năm | `artist.begin_date_year` |
+| `countries` | `P27` (người), `P495`/`P740` (nhóm) → quốc gia → `P297` (mã ISO) | `artist.area`, `artist.begin_area` → `area_ancestor` → quốc gia → `iso_3166_1` |
+| `related_names` | `P463` (thành viên của), `P527` (gồm có) | `l_artist_artist` với `link_type.name = 'member of band'` |
 
-**Đặc trưng**:
-- *Cơ bản*: độ tương đồng tên/bí danh tốt nhất (có dấu, không dấu, Jaro-Winkler, token set), cosine embedding.
-- *Ontology* (bật/tắt để so sánh): tương thích kiểu (Q5 ↔ Person, Q215380 ↔ Group, dùng ánh xạ trong ontology), khớp quốc gia qua `area_ancestor` (P27 ↔ area của nghệ sĩ), khớp năm sinh/thành lập (P569/P571 ↔ `begin_date_year`, cho sai lệch ±1), khớp giới tính (P21 ↔ gender), chồng lấn thành viên nhóm (P463/P527 ↔ `l_artist_artist` `member of band`, so qua tên).
+Hai phía nối quốc gia qua **mã ISO 3166-1** chứ không qua tên, nên tránh được khác biệt ngôn ngữ.
 
-**Bộ so khớp** (cùng tập đặc trưng để so sánh):
-1. *Luật*: ngưỡng tên + bắt buộc kiểu tương thích + không mâu thuẫn năm.
-2. *Embedding*: cosine của mô tả văn bản ghép (tên + kiểu + quốc gia + năm), ngưỡng chọn trên dev.
-3. *Học có giám sát*: logistic regression / gradient boosting trên vector đặc trưng.
+### 9.4 Blocking
 
-Báo cáo P/R/F1 cho {luật, embedding, ML} × {không ontology, có ontology}, cộng pair completeness của blocking.
+Mỗi `w` lấy ứng viên từ hợp của ba bộ sinh khóa, áp lên **mọi** tên của `w` (vi, en, ngôn ngữ gốc, bí danh):
 
-### 9.3 Vòng phản hồi về hệ thống chính
-Các cặp khớp có độ tin cậy cao cho item **không có** P434 → sinh bí danh tiếng Việt mới vào `ext.artist_alias_vi_er(artist_id, alias, qid, score, method)`. Đo lại EL (Accuracy@1 trên các câu có thẻ Hán-Việt/phiên âm) với: (a) chỉ bí danh MB, (b) + bí danh Wikidata qua P434, (c) + bí danh từ ER. Đây là bằng chứng định lượng cho giá trị của phần mở rộng.
+1. **Khóa tên**: `name_ascii`, và `name_ascii` có token sắp xếp (bắt đảo họ/tên).
+2. **MinHash LSH** trên 3-gram ký tự: bắt lỗi chính tả, biến thể phiên âm.
+3. **ANN embedding** top-k (k = 20) trên tên, bằng mô hình đa ngữ: bắt khác chữ viết.
+
+Khóa quá phổ biến (> 500 bản ghi MB, ví dụ tên một từ rất thông dụng) không sinh cặp, các ứng viên này trông vào ANN.
+
+Đo trên dev: *pair completeness* (tỷ lệ cặp đúng có trong tập ứng viên, mục tiêu ≥ 0,98), *reduction ratio*, số ứng viên trung bình mỗi item. Báo cáo đóng góp của từng bộ sinh khóa (bật/tắt từng cái).
+
+### 9.5 Đặc trưng
+
+Mỗi đặc trưng so sánh trả về **giá trị + cờ thiếu**, vì thiếu thông tin ở một phía (rất phổ biến) phải khác với mâu thuẫn.
+
+| Nhóm | Đặc trưng | Ghi chú |
+|---|---|---|
+| Cơ bản | `name_exact` | có cặp tên trùng sau chuẩn hóa (có dấu / không dấu) |
+| Cơ bản | `name_jw_max`, `name_tokenset_max` | giá trị lớn nhất trên mọi cặp tên, kèm ngôn ngữ của cặp tốt nhất |
+| Cơ bản | `emb_cos` | cosine embedding tên |
+| Cơ bản | `block_ambiguity` | số ứng viên trong block có cùng khóa tên: giúp mô hình biết khi nào tên trùng là chưa đủ |
+| Cơ bản | `popularity_mb`, `popularity_wd` | |
+| Ontology | `kind_compat` | khớp / mâu thuẫn / thiếu, theo bảng ánh xạ loại trong ontology |
+| Ontology | `gender_compat` | khớp / mâu thuẫn / thiếu |
+| Ontology | `year_diff` | \|Δ năm\|; coi là khớp nếu ≤ 1 |
+| Ontology | `country_overlap` | giao tập quốc gia khác rỗng / rỗng / thiếu |
+| Ontology | `member_overlap` | Jaccard của `related_names` |
+
+"Không ontology" = chỉ nhóm Cơ bản. "Có ontology" = cả hai nhóm.
+
+### 9.6 Bộ so khớp
+
+**Luật** (danh sách quyết định, chạy theo thứ tự):
+
+| Luật | Không ontology | Có ontology |
+|---|---|---|
+| R1 | `name_exact` và là ứng viên duy nhất có tên trùng trong block → khớp | `name_exact` và **không có mâu thuẫn cứng** (loại, giới tính, năm > 1, quốc gia rời nhau) → khớp; nếu nhiều ứng viên thỏa, chọn ứng viên có nhiều thuộc tính khớp nhất |
+| R2 | `name_jw_max ≥ 0,95` và duy nhất → khớp | `name_jw_max ≥ 0,90` và **≥ 2 thuộc tính khớp** → khớp |
+| R3 | còn lại → NIL | còn lại → NIL |
+
+Ngưỡng chọn trên dev, cố định trước khi chạy test.
+
+**Embedding**: chuyển bản ghi thành văn bản theo mẫu. Không ontology: chỉ ghép các tên. Có ontology: `"{tên}; {loại}; {quốc gia}; {năm}"`. Tính cosine, chọn ngưỡng τ tối đa F1 trên dev.
+
+**Học máy**: LightGBM (xử lý giá trị thiếu tự nhiên, nhanh với dữ liệu dạng bảng ít cột), logistic regression làm đối chứng dễ diễn giải.
+- Huấn luyện trên **chính các cặp do blocking sinh ra** ở tập train: mẫu âm là các ứng viên sai trong block, tức là đúng phân phối "khó" mà mô hình sẽ gặp. Cân bằng lớp bằng trọng số.
+- Hiệu chỉnh xác suất (isotonic trên dev), để điểm dùng được làm độ tin cậy ở §9.8.
+- Giải thích bằng độ quan trọng đặc trưng / SHAP.
+
+**Gán 1–1 và NIL** (chung cho cả ba): lọc cặp dưới ngưỡng → gán tham lam theo điểm giảm dần (dùng Hungarian khi một nhóm ứng viên chồng chéo lớn hơn 2) → item không còn ứng viên là NIL.
+
+### 9.7 Đánh giá
+
+| Đo gì | Metric |
+|---|---|
+| Blocking | Pair completeness, reduction ratio, số ứng viên trung bình |
+| So khớp | Precision / Recall / F1 trên cặp ở ngưỡng đã chốt; đường PR và AUC-PR |
+| NIL | Accuracy trên các item mô phỏng NIL |
+| Theo tầng | F1 theo độ mơ hồ, độ nổi tiếng, độ đầy đủ, chữ viết |
+| Ablation | Bỏ từng đặc trưng ontology (leave-one-out) để biết đặc trưng nào đóng góp |
+| Độ tin cậy | Bootstrap 95% CI cho F1; so sánh cặp cấu hình bằng bootstrap ghép cặp |
+
+Bảng kết quả chính: {luật, embedding, ML} × {không ontology, có ontology}, cột P / R / F1 / NIL-acc.
+
+Phân loại lỗi: trùng tên khác người, khác chữ viết không bắt được, thiếu thuộc tính, mâu thuẫn dữ liệu nguồn, đáp án P434 sai.
+
+### 9.8 Bổ sung bí danh tiếng Việt
+
+**Sinh bí danh**
+1. Chạy cấu hình tốt nhất trên nhóm U, giữ cặp có xác suất đã hiệu chỉnh ≥ τ_cao. τ_cao chọn sao cho precision trên dev ≥ 0,95.
+2. Nhãn và bí danh `vi` của item thành bí danh ứng viên. Bỏ các tên trùng tên/bí danh MB sau chuẩn hóa (không thêm thông tin).
+3. Ghi vào `ext.artist_alias_vi_er(artist_id, alias, qid, score, method, run_id)`, có nguồn gốc đầy đủ.
+
+**Kiểm định thủ công**: lấy mẫu 100 cặp, phân tầng theo khoảng điểm. Ước lượng precision kèm khoảng Wilson 95%. Chỉ đưa bí danh vào hệ thống EL nếu cận dưới ≥ 0,9.
+
+**Đo tác động bằng mô phỏng** (có đáp án, khác với nhóm U):
+1. Với các item test trong L, tạm xóa bí danh `vi` lấy qua P434 khỏi `ext.artist_alias_vi`.
+2. Chạy ER và sinh bí danh như trên.
+3. Đo *alias recall/precision* (khôi phục được bao nhiêu bí danh đã xóa), và Accuracy@1 của EL trên các câu benchmark nhắc tới nghệ sĩ này, với ba mức:
+   (a) chỉ bí danh MB; (b) + bí danh qua P434; (c) + bí danh từ ER.
+
+Mức (c) càng gần (b) thì ER càng thay thế được P434 cho những nghệ sĩ Wikidata chưa liên kết.
+
+### 9.9 Bảng và module
+
+| Bảng (schema `er`) | Nội dung |
+|---|---|
+| `wd_record`, `mb_record` | Bản ghi chuẩn hóa (§9.3) |
+| `gold` | Cặp (qid, artist_id) đã làm sạch, cờ `multi_gold` / `dup_item`, `split` |
+| `candidate` | Cặp ứng viên + bộ sinh khóa đã tạo ra |
+| `feature` | Vector đặc trưng của từng cặp |
+| `match` | Kết quả (qid, artist_id \| NULL, score, method, config, run_id) |
+
+Module trong `er/`: `records.py`, `gold.py`, `blocking.py`, `features.py`, `matchers/` (`rules.py`, `embedding.py`, `ml.py`), `assign.py`, `evaluate.py`, `enrich.py`, `audit.py`.
 
 ---
 
@@ -545,7 +673,7 @@ data-platform/
 │   ├── llm.py            # client OpenAI-compatible + cache
 │   ├── guard.py
 │   └── executor.py
-├── er/                   # blocking.py, features.py, matchers.py, enrich.py
+├── er/                   # records, gold, blocking, features, matchers/, assign, evaluate, enrich, audit
 ├── benchmark/
 │   ├── questions.jsonl
 │   ├── templates/
