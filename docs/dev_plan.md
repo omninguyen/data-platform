@@ -90,7 +90,8 @@ Chạy song song được: **P3 ∥ P4** (sau P2), **P7 ∥ P6** (sau P5), **P8 
 
 **P1b. Wikidata**
 - [ ] `etl/fetch_wikidata.py`: item có P434 → nhãn/bí danh `vi`, `en`, ngôn ngữ gốc; phân trang, cache kết quả thô
-- [ ] Nối `artist.gid` (qua `artist_gid_redirect`) → `ext.artist_alias_vi`
+- [ ] Nối `artist.gid` (qua `artist_gid_redirect`) → `ext.artist_alias_vi`; thêm FK `artist_id → artist.id` vào `fk.yaml`
+- [ ] Tải thêm mã ISO quốc gia `P297` và `P773` (dùng ở P9)
 - [ ] Tên tiếng Việt của khu vực và ngôn ngữ (CLDR + `area_alias` locale `vi`)
 
 **P1c. Báo cáo dữ liệu**
@@ -112,9 +113,12 @@ Chạy song song được: **P3 ∥ P4** (sau P2), **P7 ∥ P6** (sau P5), **P8 
   - [ ] `MultiDiGraph` lưu trữ → `Graph` đơn vô hướng để tìm đường
   - [ ] Sao quan hệ lớp cha xuống lớp con (không có cạnh `subclass_of`)
   - [ ] Sinh prompt snippet, tài liệu schema cho retrieval (C2), đặc tả chỉ mục tên (EL)
-- [ ] `ontology/service.py`: `connect(ConceptQuery)` cho đủ 4 trường hợp (1 biến; cạnh có `rel`; tìm đường 2 biến / Steiner ≥ 3 biến; join bảng tra cứu cho thuộc tính); sinh alias duy nhất
-- [ ] `ontology/validate.py`: bảng/cột tồn tại, mỗi path `SELECT 1 ... LIMIT 1` trả 1 dòng, khớp FK, lớp con khác rỗng
-- [ ] Test cho các ca khó: tự join thành viên–nhóm, `composer` + `lyricist` cùng lúc, hai `NgheSi` khác vai trò
+- [ ] Trọng số cạnh tìm đường = `10 + physical_joins` (TK §3.3)
+- [ ] `ontology/service.py`: `connect(ConceptQuery)` cho đủ 4 trường hợp (1 biến; cạnh có `rel`; tìm đường 2 biến / Steiner ≥ 3 biến; join bảng tra cứu cho thuộc tính); tìm đường trên đồ thị biến (mỗi biến một bản sao nút lớp); sinh alias duy nhất
+- [ ] Biên dịch `JoinPlan` → SQL: duyệt BFS, phát path xuôi / ngược / đóng chu trình (TK §3.4)
+- [ ] `ontology/validate.py`: bảng/cột tồn tại, mỗi path `SELECT 1 ... LIMIT 1` trả 1 dòng, khớp FK, lớp con khác rỗng, mọi biểu thức dùng placeholder (`{self}`, `{src}`, `{dst}`, `{$x}`), bảng của mỗi path tạo thành cây
+- [ ] Test cho các ca khó: tự join thành viên–nhóm, `composer` + `lyricist` cùng lúc, hai `NgheSi` khác vai trò, cạnh phải phát ngược, đóng chu trình, hai biến cùng lớp chưa nối, 2 biến `NgheSi` cùng lọc giới tính
+- [ ] Test trọng số: `CaNhan → NhomNhac` chọn `la_thanh_vien_cua` (1 bước) chứ không chọn đường vòng 2 bước
 
 **Đầu ra**: `musicbrainz.yaml`, compiler, service, validator, test.
 **DoD**: validator xanh trên `mb.duckdb`; SQL sinh từ `JoinPlan` của các ca khó chạy được và trả đúng kết quả kiểm tay.
@@ -130,10 +134,10 @@ Chạy song song được: **P3 ∥ P4** (sau P2), **P7 ∥ P6** (sau P5), **P8 
 - [ ] `benchmark/templates/`: SQL mẫu có tham số theo từng đường ontology 1–4 bước
 - [ ] `benchmark/build.py`: điền thực thể, LLM soạn nháp câu hỏi → người sửa
 - [ ] ~30% câu viết tay hoàn toàn
-- [ ] `benchmark/check.py`: chạy được, khác rỗng, tất định, `ORDER BY` khi có `LIMIT`, không hòa hạng ở biên, `gold_tables/columns/physical_joins` khớp `sqlglot`
+- [ ] `benchmark/check.py`: chạy được, khác rỗng, tất định, `ORDER BY` khi có `LIMIT`, không hòa hạng ở biên, `gold_tables/columns/physical_joins` khớp `sqlglot`, gold trả < 1000 dòng
 - [ ] Gắn thẻ (`entity`, `han_viet`, `homonym`, `no_diacritics`, `link_table`, …); cân bằng 3 tầng join
 - [ ] Chia dev ~30 / test ~120
-- [ ] Tập dev EL ~200–300 mention (có ~15% NIL)
+- [ ] Tập dev EL ~200–300 mention (có ~15% NIL); thực thể không giao với thực thể của test Text-to-SQL (`check.py` kiểm tra)
 - [ ] (Nếu có người thứ hai) gán nhãn chéo ~20% để đo đồng thuận
 
 **Đầu ra**: `benchmark/questions.jsonl`, `benchmark/el_dev.jsonl`, guidelines.
@@ -147,7 +151,7 @@ Chạy song song được: **P3 ∥ P4** (sau P2), **P7 ∥ P6** (sau P5), **P8 
 
 - [ ] `etl/build_name_index.py`: `idx.entity_name` (tên, bí danh, `ext.artist_alias_vi`, tên tiếng Việt khu vực/ngôn ngữ), khóa `name_norm` / `name_ascii`
 - [ ] FTS: `create_fts_index(..., stemmer='none', stopwords='none')`
-- [ ] Embedding cho nghệ sĩ có ≥ 1 bản thu (BGE-M3 hoặc multilingual-e5) + chỉ mục VSS/FAISS
+- [ ] Embedding cho nghệ sĩ có ≥ 1 bản thu **hoặc** ≥ 1 tác phẩm **hoặc** có trong `ext.artist_alias_vi` (BGE-M3 hoặc multilingual-e5) + chỉ mục VSS/FAISS
 - [ ] `el/normalize.py` (NFC, gạch nối U+2010…, `đ→d`) + test
 - [ ] `el/mention.py`: mô hình cố định, structured output, cache; dự phòng gazetteer
 - [ ] `el/candidates.py`: exact / FTS / fuzzy / embedding
@@ -167,11 +171,13 @@ Chạy song song được: **P3 ∥ P4** (sau P2), **P7 ∥ P6** (sau P5), **P8 
 - [ ] `t2s/llm.py`: client OpenAI-compatible (API + vLLM/Ollama), cache theo `sha256(model, prompt, params)`
 - [ ] `t2s/prompt.py`: khung prompt chung, 3 few-shot cố định, khối giá trị chuẩn bảng tra cứu
 - [ ] `t2s/guard.py` + `t2s/executor.py`: cấu hình DuckDB an toàn (TK §8.4), chỉ `SELECT`/`WITH`, `LIMIT`, timeout, cursor riêng
+- [ ] Unit test: 2 cursor song song, `interrupt()` chỉ hủy truy vấn chậm; đọc file / `getenv` bị chặn
+- [ ] DDL Text-to-SQL loại `artist_gid_redirect`, `iso_3166_3`, `ext.wd_*`, `idx.*`
 - [ ] Vòng tự sửa: chỉ khi lỗi; log `sql_initial` / `sql_final`
 - [ ] Chiến lược:
   - [ ] C1 full schema
   - [ ] C2 retrieval (viết lại truy vấn, truy xuất 2 vòng, lọc)
-  - [ ] C3 ontology (`ConceptQuery` → `connect` → gợi ý join)
+  - [ ] C3 ontology (`ConceptQuery` → `connect` → gợi ý join), luôn kèm bảng tên của các lớp trong plan; retry 1 lần rồi fallback C1 với cờ `fallback_to_c1`
   - [ ] C3-FK (đường ngắn nhất trên đồ thị FK)
   - [ ] C4 = C3 + EL; C1+EL; C2+EL
 - [ ] Chạy end-to-end 1 mô hình trên dev, đo token và số lời gọi từng chiến lược
@@ -188,10 +194,10 @@ Chạy song song được: **P3 ∥ P4** (sau P2), **P7 ∥ P6** (sau P5), **P8 
 - [ ] `eval/run.py`: chạy lưới mô hình × chiến lược × câu, song song có giới hạn, resume được
 - [ ] `eval/metrics/`:
   - [ ] EX@initial / EX@final (đúng số cột, ghép cột O(m²), tolerance số)
-  - [ ] Table/Column P/R/F1, context recall/precision, tỷ lệ nén token
+  - [ ] Table/Column P/R/F1 (loại bảng tên), context recall/precision, tỷ lệ nén token, tỷ lệ fallback
   - [ ] Join-edge F1, exact path match
   - [ ] EL metrics, độ trễ p50/p95, chi phí
-- [ ] Test đơn vị cho bộ chấm EX (cột thừa, hoán vị cột, `ORDER BY`, số thực)
+- [ ] Test đơn vị cho bộ chấm EX (cột thừa, hoán vị cột, hai cột cùng chữ ký, **tráo dòng** `[(A,1),(B,2)]` vs `[(A,2),(B,1)]`, `ORDER BY`, số thực)
 - [ ] Chốt tham số trên dev → **chạy test một lần**
 - [ ] `eval/stats.py`: McNemar + Holm–Bonferroni cho 5 giả thuyết; bootstrap CI
 - [ ] Phân loại lỗi bán tự động + gán tay phần còn lại
@@ -248,7 +254,7 @@ Chỉ bắt đầu P8/P9 sau mốc này.
 - [ ] `er/features.py`: nhóm cơ bản + nhóm ontology, có cờ thiếu; độ phổ biến từ `idx.artist_stats`
 - [ ] Kiểm chứng mâu thuẫn cứng trên dev trước khi viết luật
 - [ ] `er/matchers/`: luật R1–R3, embedding, LightGBM + logistic (hiệu chỉnh isotonic)
-- [ ] `er/assign.py`: ghép 1–1 + NIL
+- [ ] `er/assign.py`: ghép 1–1 + NIL; chạy U trên toàn bộ *M*, hậu xử lý gắn cờ `possible_dup_item` cho cặp rơi vào MBID đã có P434
 - [ ] `er/evaluate.py`: P/R/F1, PR/AUC-PR, NIL accuracy, theo tầng, ablation từng đặc trưng ontology
 - [ ] `er/enrich.py` + `er/audit.py`: sinh bí danh từ U, kiểm tay 100 cặp (Wilson CI)
 - [ ] Mô phỏng tác động lên EL: mức (a) / (b) / (c)
