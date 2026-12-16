@@ -69,7 +69,7 @@ Các thành phần chính:
 
 ## 2. Tầng dữ liệu
 
-### 2.1 Chọn bảng (~30 bảng lõi + bảng tra cứu)
+### 2.1 Chọn bảng (~42 bảng, trong đó ~40 bảng đưa vào Text-to-SQL)
 
 | Nhóm | Bảng | Ghi chú cho LLM / ontology |
 |---|---|---|
@@ -81,6 +81,9 @@ Các thành phần chính:
 | Bản thu | `recording` | "bài hát" trong câu hỏi có thể là recording hoặc work |
 | Tác phẩm | `work`, `work_type`, `work_language`, `language` | Ngôn ngữ của tác phẩm nằm ở bảng nối `work_language` (một tác phẩm có thể nhiều ngôn ngữ). Tên ngôn ngữ là tiếng Anh (`Vietnamese`): tên tiếng Việt ("tiếng Việt") đưa vào `idx.entity_name` từ CLDR |
 | Quan hệ | `link`, `link_type`, `l_artist_artist`, `l_artist_work`, `l_recording_work` | **Bẫy lớn**: cột `entity0/entity1` + lọc `link_type.name` (`member of band`, `composer`, `lyricist`, `performance`…) |
+| Mở rộng | `ext.artist_alias_vi` | Bí danh tiếng Việt từ Wikidata (§2.4); FK `artist_id → artist.id` khai báo trong `fk.yaml` |
+
+Số bảng tăng so với mức 20–30 bảng lõi trong proposal chủ yếu do các bảng tra cứu nhỏ. **Không đưa vào DDL Text-to-SQL** (chỉ phục vụ ETL/EL/ER): `artist_gid_redirect`, `iso_3166_3`, các bảng staging `ext.wd_*`, và toàn bộ schema `idx`.
 
 \* `area_ancestor(area, ancestor, depth)` là bảng **dẫn xuất** (bao đóng bắc cầu của quan hệ `part of` trong `l_area_area`), materialize một lần lúc ETL. Nó nằm trong schema mà **mọi** cấu hình đều thấy, để câu hỏi kiểu "nghệ sĩ đến từ Việt Nam" không phụ thuộc vào việc LLM tự viết đệ quy. Hai chi tiết bắt buộc:
 - Có dòng tự trỏ `(area, area, 0)`, để nghệ sĩ gắn thẳng với khu vực cấp quốc gia không bị rớt khi lọc `depth >= 0`.
@@ -112,7 +115,7 @@ Benchmark chạy trên **một snapshot cố định** (ghi rõ ngày dump và h
 - Ràng buộc: chỉ khai báo `PRIMARY KEY`; **không** khai báo `FOREIGN KEY` khi nạp (rất chậm và tốn RAM với hàng chục triệu dòng). Danh sách FK lấy từ `CreateFKConstraints.sql` của MusicBrainz, lưu ở `ontology/fk.yaml`; validator kiểm tra FK bằng truy vấn anti-join, và mọi module cần đồ thị FK đọc từ file này.
 - Schema trong DuckDB:
   - `main`: các bảng MusicBrainz (giữ **tên gốc**, không đổi tên, để giữ độ khó thật).
-  - `ext`: dữ liệu Wikidata (`wd_artist`, `wd_label_vi`, `wd_alias_vi`, `artist_alias_vi`).
+  - `ext`: dữ liệu Wikidata. Chỉ `artist_alias_vi` được đưa vào Text-to-SQL; `wd_artist`, `wd_label_vi`, `wd_alias_vi` là bảng staging nội bộ.
   - `idx`: chỉ mục phục vụ EL (`entity_name`, `artist_stats`, embedding), không đưa vào ngữ cảnh Text-to-SQL.
 - Chuẩn hóa ký tự khi build chỉ mục (không sửa dữ liệu gốc): MusicBrainz dùng dấu gạch nối U+2010 (`‐`) và nháy cong (`’`) theo style guide, ví dụ tên có thể là `Sơn Tùng M‐TP`. Bộ chuẩn hóa phải gộp các biến thể này.
 
@@ -132,7 +135,7 @@ SELECT ?item ?mbid ?labelVi ?aliasVi ?labelEn ?descVi WHERE {
 
 Bảng kết quả `ext.artist_alias_vi(artist_id, alias, source='wikidata', qid, is_label)` nối với `artist.gid = mbid`. Giá trị lớn nhất nằm ở **nghệ sĩ nước ngoài có tên Hán-Việt** (ví dụ Châu Kiệt Luân ↔ Jay Chou / 周杰倫, Đặng Lệ Quân ↔ Teresa Teng): MusicBrainz gần như không có các tên này, nên đây là nhóm câu hỏi kiểm tra rõ đóng góp của bí danh tiếng Việt.
 
-Cho phần mở rộng (§9) cần thêm: item **không có** `P434` nhưng có nhãn `vi`; nhãn/bí danh `en` và ngôn ngữ gốc (`zh`, `ja`, `ko`…); thuộc tính `P31`, `P106`, `P21`, `P27`, `P495`/`P740` (xuất xứ nhóm), `P569/P570`, `P571`, `P463/P527`, và `P297` (mã ISO) của quốc gia. **Không** dùng `P434` làm đặc trưng.
+Cho phần mở rộng (§9) cần thêm: item **không có** `P434` nhưng có nhãn `vi`; nhãn/bí danh `en` và ngôn ngữ gốc (`zh`, `ja`, `ko`…); thuộc tính `P31`, `P106`, `P21`, `P27`, `P495`/`P740` (xuất xứ nhóm), `P569/P570`, `P571`, `P463/P527`, và mã ISO của quốc gia: `P297` (ISO 3166-1) và `P773` (ISO 3166-3, cho quốc gia cũ). **Không** dùng `P434` làm đặc trưng.
 
 ---
 
@@ -194,11 +197,11 @@ classes:
       - artist_alias.name     # join artist_alias.artist = artist.id
       - ext.artist_alias_vi.alias
     properties:
-      nam_bat_dau:  { column: artist.begin_date_year, type: int, vi: "Năm sinh (cá nhân) hoặc năm thành lập (nhóm)" }
-      gioi_tinh:    { lookup: gender ON gender.id = {self}.gender, column: gender.name, enum: [Male, Female, Non-binary, Other, Not applicable] }
+      nam_bat_dau:  { column: "{self}.begin_date_year", type: int, vi: "Năm sinh (cá nhân) hoặc năm thành lập (nhóm)" }
+      gioi_tinh:    { lookup: "gender AS {$g} ON {$g}.id = {self}.gender", column: "{$g}.name", enum: [Male, Female, Non-binary, Other, Not applicable] }
   NhomNhac:
     subclass_of: NgheSi
-    filter: "artist.type IN (SELECT id FROM artist_type WHERE name = 'Group')"
+    filter: "{self}.type IN (SELECT id FROM artist_type WHERE name = 'Group')"
     trigger_words: [nhóm nhạc, ban nhạc, band, nhóm]
 
 relations:
@@ -228,14 +231,16 @@ relations:
 - hai quan hệ `l_*` cùng lúc (`composer` và `lyricist`) → hai bộ `link`/`link_type` riêng;
 - hai thực thể cùng lớp, khác vai trò ("Khánh Ly thu âm tác phẩm của Trịnh Công Sơn").
 
-Khi render, compiler thay `{src}`/`{dst}` bằng alias của biến (`a1`, `w1`…) và `{$x}` bằng alias duy nhất (`law_1`, `lk_1`…).
+Khi render, compiler thay `{self}`/`{src}`/`{dst}` bằng alias của biến (`a1`, `w1`…) và `{$x}` bằng alias duy nhất (`law_1`, `lk_1`, `g_1`…). Quy ước áp dụng cho **mọi** biểu thức trong YAML (`path`, `filter`, `column`, `lookup`): không viết tên bảng gốc; validator từ chối biểu thức chứa tên bảng không qua placeholder.
+
+Điều kiện join trong mỗi `path` là các phép bằng nhau giữa hai bảng (cộng điều kiện lọc cục bộ như `{$lt}.name = 'composer'`), và các bảng của path tạo thành một **cây** (validator kiểm tra: không chu trình, liên thông). Ví dụ ở `sang_tac`, `l_artist_work` là gốc nối với `artist`, `link` và `work`; `link_type` treo dưới `link`. Nhờ cấu trúc cây, compiler phát được path từ đầu bất kỳ (§3.4).
 
 ### 3.3 Ontology compiler & validator
 
 `ontology/compiler.py` đọc YAML và sinh ra:
 
 1. **Đồ thị ontology**, hai dạng:
-   - *Lưu trữ*: `networkx.MultiDiGraph`, nút = lớp, cạnh = quan hệ có hướng và tên (kèm tên ngược, ví dụ `duoc_sang_tac_boi`). Trọng số = `physical_joins` (tùy chọn cộng phạt cho quan hệ hiếm dùng).
+   - *Lưu trữ*: `networkx.MultiDiGraph`, nút = lớp, cạnh = quan hệ có hướng và tên (kèm tên ngược, ví dụ `duoc_sang_tac_boi`). Trọng số mỗi cạnh = `10 + physical_joins`: **số bước ontology quyết định trước**, `physical_joins` chỉ phá hòa. Nếu chỉ dùng `physical_joins`, cạnh trực tiếp `CaNhan -[la_thanh_vien_cua]-> NhomNhac` (4 join) hòa với đường vòng 2 bước `CaNhan -[trinh_bay]-> BanThu <-[trinh_bay]- NhomNhac` (2 + 2 join); với trọng số mới là 14 so với 24. Có thể cộng thêm phạt cho quan hệ hiếm dùng. (C3-FK vẫn dùng trọng số 1 cho mỗi FK.)
    - *Tìm đường*: chiếu sang **`networkx.Graph` đơn, vô hướng**. Đã thử với networkx 3.7: `steiner_tree` báo `NetworkXNotImplemented` trên `MultiDiGraph`, và `shortest_simple_paths` báo lỗi tương tự trên cả `MultiGraph`. Mỗi cặp lớp còn một cạnh, trọng số = quan hệ nhẹ nhất giữa chúng; danh sách các quan hệ song song (`sang_tac`, `viet_loi`…) giữ trong thuộc tính cạnh. Sau khi có đường/cây, mỗi cạnh được bung lại thành quan hệ cụ thể: ưu tiên quan hệ LLM đã chọn, nếu không thì quan hệ nhẹ nhất, hoặc sinh k phương án khi có nhiều quan hệ song song; hướng lấy từ đồ thị lưu trữ.
    - **Kế thừa**: không có cạnh `subclass_of` trong đồ thị tìm đường (cạnh trọng số 0 sẽ tạo đường tắt sai như `CaNhan — NgheSi — NhomNhac`). Thay vào đó, lúc compile, mọi quan hệ của lớp cha được sao xuống lớp con; `filter` của lớp con trở thành điều kiện trên biến.
 2. **Đồ thị FK vật lý** (đọc từ `ontology/fk.yaml`) — dùng cho C3-FK, cho phân tích, và để chứng minh rằng đường ontology hợp lệ.
@@ -266,7 +271,7 @@ class OntologyService:
 
 ```python
 class ConceptQuery(BaseModel):
-    nodes: list[Var]        # [{var: "a", cls: "NgheSi", entity_id: 123 | None}, {var: "b", cls: "NgheSi"}, {var: "w", cls: "TacPham"}]
+    nodes: list[Var]        # [{var: "a", cls: "NgheSi", entity_id: 123 | None}, {var: "b", cls: "NgheSi"}, {var: "r", cls: "BanThu"}, {var: "w", cls: "TacPham"}]
     edges: list[Edge]       # [{src: "b", rel: "sang_tac", dst: "w"}, {src: "a", rel: "trinh_bay", dst: "r"}, ...]; rel có thể None
     properties: list[Prop]  # [{var: "a", prop: "gioi_tinh"}]
 ```
@@ -274,10 +279,22 @@ class ConceptQuery(BaseModel):
 `connect()` xử lý theo các trường hợp:
 - **1 biến, 0 quan hệ**: chỉ bảng của lớp + `filter` của lớp (nếu là lớp con).
 - **Cạnh đã có `rel`**: bung thẳng đường join của quan hệ đó, alias theo biến.
-- **Cạnh chưa có `rel`, hoặc các biến chưa nối với nhau**: tìm đường giữa các biến — 2 biến: k đường ngắn nhất (`nx.shortest_simple_paths`); ≥ 3 biến: cây Steiner xấp xỉ; cả hai chạy trên `Graph` đơn vô hướng (§3.3). Biến trung gian sinh ra trên đường được tạo mới, không tái dùng biến đã có.
+- **Cạnh chưa có `rel`, hoặc các biến chưa nối với nhau**: tìm đường giữa các biến — 2 biến: k đường ngắn nhất (`nx.shortest_simple_paths`); ≥ 3 biến: cây Steiner xấp xỉ; cả hai chạy trên `Graph` đơn vô hướng (§3.3). Tìm đường chạy trên **đồ thị biến**: mỗi biến là một bản sao riêng của nút lớp (cùng các cạnh). Nhờ vậy hai biến cùng lớp (`a: NgheSi`, `b: NgheSi`) là hai nút khác nhau, đường giữa chúng luôn có ≥ 1 cạnh, không bị trả đường 0 cạnh hay bị Steiner gộp làm một. Biến trung gian sinh ra trên đường được tạo mới, không tái dùng biến đã có.
 - **Thuộc tính cần bảng tra cứu** (`gioi_tinh` → `gender`, loại nghệ sĩ → `artist_type`): tự thêm join tra cứu.
 
 Trả về `JoinPlan` = danh sách cạnh ontology (theo biến) + bảng alias + đường join vật lý đã nối + tập bảng/cột tối thiểu.
+
+**Biên dịch `JoinPlan` thành SQL**: duyệt các cạnh theo thứ tự BFS từ một biến gốc (biến có `entity_id` nếu có, nếu không thì biến đầu tiên). Với mỗi cạnh:
+
+| Trạng thái hai đầu | Cách phát |
+|---|---|
+| `{src}` đã bind, `{dst}` chưa | Phát `path` theo chiều xuôi: duyệt cây của path từ `{src}`, mỗi bảng chỉ được `JOIN` khi điều kiện `ON` của nó chỉ tham chiếu bảng đã phát |
+| `{dst}` đã bind, `{src}` chưa | Như trên nhưng duyệt từ `{dst}` (chiều **ngược**); điều kiện bằng nhau đối xứng nên giữ nguyên |
+| Cả hai đã bind (đóng chu trình) | Duyệt từ `{src}`, phát các bảng trung gian; không `JOIN` lại `{dst}` mà gộp điều kiện của nó vào `ON` của bảng trung gian mà nó tham chiếu |
+
+Ví dụ ở §5.4, cạnh `b -sang_tac-> w` đến sau khi `w` đã bind → phát ngược: `JOIN l_artist_work law_2 ON law_2.entity1 = w.id JOIN link lk_2 ON lk_2.id = law_2.link JOIN link_type lt_2 ON lt_2.id = lk_2.link_type AND lt_2.name = 'composer' JOIN artist b ON b.id = law_2.entity0`.
+
+**Khi không nối được** (không có đường, hoặc SQL lỗi sau vòng tự sửa): gọi lại bước trích `ConceptQuery` một lần, kèm thông báo lỗi; vẫn thất bại thì dùng ngữ cảnh C1 cho câu đó và ghi cờ `fallback_to_c1`. Tỷ lệ fallback được báo cáo cho từng cấu hình; EX báo cáo cả có và không tính các câu fallback.
 
 ---
 
@@ -301,7 +318,7 @@ flowchart LR
    - exact trên `name_norm` và `name_ascii`;
    - BM25 qua DuckDB FTS trên `name_ascii` (bắt đảo trật tự từ, thiếu từ), tạo chỉ mục với `stemmer='none', stopwords='none'` — mặc định tiếng Anh sẽ làm rỗng tên như "The Who", "Yes", "Him";
    - fuzzy rerank top-200 bằng `rapidfuzz` (`token_sort_ratio`, Jaro-Winkler) — bắt lỗi chính tả;
-   - embedding (BGE-M3 hoặc multilingual-e5) của `name + comment + loại + khu vực` (`comment` là cột chú thích phân biệt của MusicBrainz) — bắt biến thể khác chữ viết/phiên âm. Chỉ precompute cho nghệ sĩ có ít nhất một bản thu; còn lại tính khi cần cho top-50.
+   - embedding (BGE-M3 hoặc multilingual-e5) của `name + comment + loại + khu vực` (`comment` là cột chú thích phân biệt của MusicBrainz) — bắt biến thể khác chữ viết/phiên âm. Precompute cho nghệ sĩ có ≥ 1 bản thu **hoặc** ≥ 1 tác phẩm (qua `l_artist_work`, để không bỏ sót nhạc sĩ chỉ sáng tác) **hoặc** có trong `ext.artist_alias_vi`; còn lại tính khi cần cho top-50.
    - `idx.entity_name` chứa cả tên tiếng Việt của khu vực và ngôn ngữ ("Việt Nam", "Mỹ", "Hàn Quốc", "tiếng Việt") lấy từ `area_alias`, CLDR và Wikidata (§2.1).
 4. **Ràng buộc kiểu & ngữ cảnh** (đây là chỗ ontology tham gia):
    - *Lọc cứng* chỉ theo lớp, và chỉ khi có từ kích hoạt rõ ("ca sĩ", "hãng đĩa", "album") → loại ứng viên khác lớp. Không có từ kích hoạt thì giữ mọi lớp.
@@ -380,7 +397,7 @@ DDL đầy đủ các bảng + chú thích FK + mô tả tiếng Việt từng b
 SchemaGraphSQL cho LLM chọn bảng nguồn/đích rồi tìm đường trên đồ thị FK. Ở đây thay đồ thị FK bằng **đồ thị ontology**:
 1. LLM nhận **danh mục khái niệm** gọn (lớp + quan hệ + mô tả tiếng Việt, không có tên bảng) và trả một `ConceptQuery` (§3.4): các **biến có kiểu** và các cạnh `(biến nguồn, quan hệ, biến đích)`. Ví dụ "Khánh Ly thu âm những tác phẩm nào của Trịnh Công Sơn?" → `a: NgheSi`, `b: NgheSi`, `r: BanThu`, `w: TacPham`; `a -trinh_bay-> r`, `r -la_ban_thu_cua-> w`, `b -sang_tac-> w`.
 2. `OntologyService.connect()` bung các cạnh đã có quan hệ và tìm đường/cây Steiner cho phần còn thiếu, lấy k = 1 (mặc định) hoặc k = 3 phương án nếu có nhiều quan hệ ứng viên.
-3. Ngữ cảnh = DDL của các bảng trên đường + mô tả + **gợi ý join tường minh**:
+3. Ngữ cảnh = DDL của các bảng trên đường + **bảng tên của mọi lớp có trong plan** (lấy từ `name_sources`, ví dụ `artist_alias` và `ext.artist_alias_vi` khi có `NgheSi`; `area_alias` khi có `KhuVuc`) + mô tả + **gợi ý join tường minh**. Bảng tên luôn được kèm để C3 không thua C1/C2 ở câu có bí danh/tên Hán-Việt chỉ vì thiếu bảng.
 
 ```text
 # Đường join gợi ý (ontology)
@@ -404,7 +421,7 @@ Biến thể thử thêm: so sánh với SchemaGraphSQL "nguyên bản" (đườ
 ### 5.6 Công bằng giữa các cấu hình
 - Mô tả tiếng Việt của cột/bảng được cấp cho C1–C4 (C2 cũng index chúng). Nếu không, C2 truy xuất tiếng Việt trên tên cột tiếng Anh sẽ thua vì lý do ngoài đề tài. Có thể thêm ablation **C1 không mô tả** để đo riêng giá trị của mô tả.
 - **Giá trị chuẩn của bảng tra cứu** (`artist_type`, `gender`, `release_group_primary_type`/`secondary_type`, `release_status`, các `link_type.name` chính như `composer`, `lyricist`, `member of band`, `performance`) được cấp cho **cả C1–C4**, kèm trong mô tả bảng. C3 không được lợi thế vì biết sẵn hằng số `'composer'` hay `'Group'`; C1/C2 không thua vì đoán `'songwriter'`, `'Band'`.
-- **Quyền thấy `ext.artist_alias_vi`**: bảng này có trong schema của **mọi** cấu hình (mô tả: "bí danh tiếng Việt của nghệ sĩ, lấy từ Wikidata"), để C1–C3 vẫn có cơ hội trả lời câu có tên Hán-Việt. EX báo cáo **tách riêng** nhóm câu có thẻ `han_viet` / tên không có trong tên gốc MusicBrainz.
+- **Quyền thấy `ext.artist_alias_vi`**: bảng này có trong schema của **mọi** cấu hình (mô tả: "bí danh tiếng Việt của nghệ sĩ, lấy từ Wikidata"), để C1–C3 vẫn có cơ hội trả lời câu có tên Hán-Việt. EX báo cáo **tách riêng** nhóm câu có thẻ `han_viet` / tên không có trong tên gốc MusicBrainz. Các bảng staging `ext.wd_*` không đưa vào (§2.1).
 - **EL dùng mô hình cố định** (§4.1), giống nhau giữa các mô hình sinh SQL.
 - Cùng ngân sách: tối đa 1 vòng tự sửa; ghi nhận số lời gọi LLM và token mỗi cấu hình (C2 và C3 tốn thêm lời gọi so với C1 — phải báo cáo trong cột độ trễ/chi phí).
 - Cùng few-shot, cùng temperature 0, cùng giới hạn token đầu ra.
@@ -449,10 +466,10 @@ Thẻ phụ (đảm bảo mỗi tầng đều có): có thực thể tên riêng
 1. Liệt kê các mẫu đường trên ontology (1–4 bước) → viết **SQL mẫu có tham số** cho mỗi đường.
 2. Điền tham số bằng thực thể thật (ưu tiên những thực thể có biến thể tên khó: trùng tên, có bí danh tiếng Việt).
 3. LLM soạn nháp câu hỏi tiếng Việt từ SQL; **người** viết lại cho tự nhiên và kiểm tra nghĩa khớp SQL. Thêm ~30% câu viết tay hoàn toàn để tránh "giọng template".
-4. Kiểm tra tự động: SQL chạy được, kết quả khác rỗng, có `ORDER BY` nếu có `LIMIT`, kết quả tất định (chạy 2 lần cùng hash), `gold_tables/columns` trích bằng `sqlglot` khớp với khai báo, và `physical_joins` khớp số join đếm từ SQL. Với `ORDER BY ... LIMIT k`: **không được hòa hạng ở biên** (giá trị ở vị trí k khác vị trí k+1), nếu hòa thì viết lại câu hỏi hoặc tăng/giảm k. Gold chỉ `SELECT` các cột câu hỏi hỏi.
+4. Kiểm tra tự động: SQL chạy được, kết quả khác rỗng, có `ORDER BY` nếu có `LIMIT`, kết quả tất định (chạy 2 lần cùng hash), `gold_tables/columns` trích bằng `sqlglot` khớp với khai báo, và `physical_joins` khớp số join đếm từ SQL. Với `ORDER BY ... LIMIT k`: **không được hòa hạng ở biên** (giá trị ở vị trí k khác vị trí k+1), nếu hòa thì viết lại câu hỏi hoặc tăng/giảm k. Gold chỉ `SELECT` các cột câu hỏi hỏi. Gold trả **< 1000 dòng** (harness dùng chung guard `LIMIT 1000` với web app; nhờ vậy một dự đoán bị cắt ở 1000 dòng không bao giờ khớp nhầm).
 5. Hai người gán nhãn độc lập cho ~20% mẫu để đo đồng thuận (nếu có điều kiện).
 6. Chia **dev ~30 / test ~120**, phân tầng đều; mọi tinh chỉnh (prompt, k) chỉ dùng dev.
-7. **Tập dev EL riêng** (~200–300 mention): 30 câu dev quá ít để chỉnh trọng số xếp hạng và ngưỡng NIL/δ. Mention lấy từ câu hỏi bổ sung không thuộc benchmark và từ biến thể tên sinh có kiểm soát (bỏ dấu, tên Hán-Việt, bí danh, lỗi chính tả), có tỷ lệ NIL ~15%.
+7. **Tập dev EL riêng** (~200–300 mention): 30 câu dev quá ít để chỉnh trọng số xếp hạng và ngưỡng NIL/δ. Mention lấy từ câu hỏi bổ sung không thuộc benchmark và từ biến thể tên sinh có kiểm soát (bỏ dấu, tên Hán-Việt, bí danh, lỗi chính tả), có tỷ lệ NIL ~15%. Tập thực thể của dev EL **không giao** với tập thực thể xuất hiện trong test Text-to-SQL (`check.py` kiểm tra theo `entity_id`).
 
 ---
 
@@ -476,9 +493,9 @@ configs/experiment.yaml
 
 | Nhóm | Metric | Cách tính |
 |---|---|---|
-| Text-to-SQL | **Execution Accuracy (EX)**, báo cáo EX@initial và EX@final | So sánh multiset dòng kết quả (bỏ qua thứ tự nếu gold không `ORDER BY`), chuẩn hóa số (sai số 1e-6) và chuỗi; timeout 30s = sai. **Số cột phải bằng gold** (cột thừa, ví dụ `SELECT *`, là sai). Thứ tự cột: ghép từng cột dự đoán với cột gold có cùng multiset giá trị (ghép theo cặp, O(m²)), không thử m! hoán vị |
-| Schema linking | Table P/R/F1, Column P/R/F1, Context recall / precision, tỷ lệ nén token | Trích bảng/cột từ SQL dự đoán bằng `sqlglot`, so với gold. **Context recall**: ngữ cảnh schema đưa vào prompt có chứa đủ bảng gold không (đo trần của C2/C3). **Context precision**: tỷ lệ bảng trong ngữ cảnh thực sự thuộc gold. **Tỷ lệ nén**: token ngữ cảnh so với C1 |
-| Đường join | Join-edge F1, Exact path match | Trích tập cạnh join `(bảng.cột = bảng.cột)` + điều kiện `link_type.name`; so tập cạnh với gold; exact match = trùng hoàn toàn |
+| Text-to-SQL | **Execution Accuracy (EX)**, báo cáo EX@initial và EX@final | So sánh multiset dòng kết quả (bỏ qua thứ tự nếu gold không `ORDER BY`), chuẩn hóa số (sai số 1e-6) và chuỗi; timeout 30s = sai. **Số cột phải bằng gold** (cột thừa, ví dụ `SELECT *`, là sai). Thứ tự cột, 2 bước: (1) gom cột theo *chữ ký* = multiset giá trị của cột, chỉ cho phép hoán vị π giữa các cột cùng chữ ký (O(m²)); (2) với mỗi π (tối đa 120), **so multiset các dòng** (hoặc danh sách dòng nếu `ordered`) — đúng nếu có một π khớp. Bước 2 là bắt buộc: gold `[(A,1),(B,2)]` và dự đoán `[(A,2),(B,1)]` cùng chữ ký từng cột nhưng sai |
+| Schema linking | Table P/R/F1, Column P/R/F1, Context recall / precision, tỷ lệ nén token (bảng tên `artist_alias`, `ext.artist_alias_vi`, `area_alias`, `label_alias` không tính vào P/R/F1, vì cấu hình không có EL phải dùng chúng để tra tên còn gold dùng `id`; tỷ lệ dùng bảng tên báo cáo riêng) | Trích bảng/cột từ SQL dự đoán bằng `sqlglot`, so với gold. **Context recall**: ngữ cảnh schema đưa vào prompt có chứa đủ bảng gold không (đo trần của C2/C3). **Context precision**: tỷ lệ bảng trong ngữ cảnh thực sự thuộc gold. **Tỷ lệ nén**: token ngữ cảnh so với C1 |
+| Đường join | Join-edge F1, Exact path match | Trích tập cạnh join `(bảng.cột = bảng.cột)` + điều kiện `link_type.name`; so tập cạnh với gold; exact match = trùng hoàn toàn. Cạnh nối tới bảng tên bị loại như ở dòng trên |
 | EL | Mention P/R/F1, Accuracy@1, Recall@k ứng viên, NIL accuracy | Theo `entities` trong gold |
 | Hiệu năng | Độ trễ p50/p95 theo từng giai đoạn, số lời gọi LLM, token, chi phí ước tính | Đo trong harness |
 
@@ -525,7 +542,7 @@ Danh sách hàm bị chặn (denylist) không đủ với DuckDB: *replacement s
 2. `SET enable_external_access = false; SET memory_limit = '4GB'; SET threads = 4; SET lock_configuration = true;` — đã thử với DuckDB 2.0.1: đọc file qua replacement scan và `getenv` đều bị chặn, và không `SET` lại được sau khi khóa. `memory_limit` chặn truy vấn kiểu `CROSS JOIN` lỗi làm hết RAM trước khi hết timeout.
 3. Mỗi request dùng `conn.cursor()` riêng (kết nối Python của DuckDB không thread-safe).
 4. `sqlglot` parse, chỉ chấp nhận một câu `SELECT`/`WITH`; tự thêm `LIMIT 1000`.
-5. Timeout 30s qua `cursor.interrupt()` từ luồng giám sát.
+5. Timeout 30s qua `cursor.interrupt()` từ luồng giám sát. Đã thử với DuckDB 2.0.1: hai cursor của cùng một kết nối chạy song song, `interrupt()` trên cursor chậm chỉ hủy truy vấn đó, cursor còn lại vẫn trả kết quả bình thường. Giữ một unit test cho hành vi này.
 
 **Phạm vi**: bản **Streamlit** (gọi cùng pipeline, đồ thị bằng `streamlit-agraph`) thuộc phần core và đủ để demo. Bản FastAPI + React + Cytoscape.js ở trên là phần mở rộng, chỉ làm sau khi đã khóa số liệu thực nghiệm (§11).
 
@@ -577,7 +594,7 @@ Ngoài nhãn `vi`, lấy thêm nhãn và bí danh `en` cùng ngôn ngữ gốc (
   3. *Độ đầy đủ thông tin*: số thuộc tính so sánh được ở cả hai phía (năm, quốc gia, giới tính, thành viên).
   4. *Chữ viết*: tên MB là chữ Latin hay không; nhãn `vi` có trùng tên MB sau chuẩn hóa hay không.
 - **Mô phỏng NIL**: với 20% item test, xóa nghệ sĩ đáp án khỏi *M* khi chạy — xóa khỏi **mọi** chỉ mục blocking (khóa tên, LSH, ANN), không chỉ khỏi bảng. Hệ thống đúng nếu trả NIL. Nhờ vậy đo được khả năng "biết khi nào không khớp", điều mà nhóm U đòi hỏi.
-- **Khi chạy trên U**: loại khỏi *M* các nghệ sĩ đã được một item trong L gắn P434 hợp lệ (đã có cặp, theo ràng buộc 1–1).
+- **Khi chạy trên U**: so khớp trên **toàn bộ** *M*, không loại trước các nghệ sĩ đã có P434. Nếu loại trước, một item trong U thực chất là item trùng của nghệ sĩ đã có P434 sẽ mất đích thật và có thể khớp nhầm sang nghệ sĩ trùng tên. Hậu xử lý: cặp rơi vào MBID đã có P434 hợp lệ được gắn cờ `possible_dup_item` (ứng viên item trùng trên Wikidata), không tự động sinh bí danh, và được thống kê riêng.
 
 ### 9.3 Bản ghi chuẩn hóa
 
