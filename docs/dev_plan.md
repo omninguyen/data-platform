@@ -18,9 +18,8 @@
 | P7 | Demo Streamlit | Core | 0,5 tuần | P5 |
 | **M1** | **Khóa số liệu core** | | | P6, P7 |
 | P8 | Web React + FastAPI | Mở rộng | 1,5 tuần | M1 |
-| P9 | Phân giải thực thể (ER) | Mở rộng | 2,5 tuần | M1 |
 
-\* Ước lượng thô cho 1 người làm toàn thời gian; tổng core ≈ 12 tuần, mở rộng ≈ 4 tuần. Điều chỉnh sau P1 khi đã biết kích thước dữ liệu thật.
+\* Ước lượng thô cho 1 người làm toàn thời gian; tổng core ≈ 12 tuần, mở rộng ≈ 1,5 tuần. Điều chỉnh sau P1 khi đã biết kích thước dữ liệu thật.
 
 ```mermaid
 flowchart LR
@@ -36,12 +35,13 @@ flowchart LR
   P6 --> M1((M1<br/>khóa số liệu))
   P7 --> M1
   M1 --> P8
-  M1 --> P9
 ```
 
-Chạy song song được: **P3 ∥ P4** (sau P2), **P7 ∥ P6** (sau P5), **P8 ∥ P9** (sau M1).
+Chạy song song được: **P3 ∥ P4** (sau P2), **P7 ∥ P6** (sau P5).
 
-**Trước P1** phải chốt 4 quyết định ở TK §12 (quy mô dữ liệu, quy ước "bài hát/album/đến từ", mô hình + ngân sách, ngữ cảnh cho C1/C2).
+Phân giải thực thể Wikidata ↔ MusicBrainz (mục 6 của proposal) **tạm bỏ khỏi phạm vi**, xem TK §10.1.
+
+**Trước P1** phải chốt 4 quyết định ở TK §11 (quy mô dữ liệu, quy ước "bài hát/album/đến từ", mô hình + ngân sách, ngữ cảnh cho C1/C2).
 
 ---
 
@@ -64,7 +64,7 @@ Chạy song song được: **P3 ∥ P4** (sau P2), **P7 ∥ P6** (sau P5), **P8 
 
 **Mục tiêu**: khung repo chạy được lint, test, CI.
 
-- [ ] Cấu trúc thư mục theo TK §10
+- [ ] Cấu trúc thư mục theo TK §9
 - [ ] `pyproject.toml` (uv), `ruff`, `pytest`, `.gitignore` (`data/`, `.cache/`)
 - [ ] GitHub Actions: lint + unit test (không cần dữ liệu thật)
 - [ ] `configs/` mẫu: `models.yaml`, `experiment.yaml`, `app.yaml`
@@ -91,7 +91,6 @@ Chạy song song được: **P3 ∥ P4** (sau P2), **P7 ∥ P6** (sau P5), **P8 
 **P1b. Wikidata**
 - [ ] `etl/fetch_wikidata.py`: item có P434 → nhãn/bí danh `vi`, `en`, ngôn ngữ gốc; phân trang, cache kết quả thô
 - [ ] Nối `artist.gid` (qua `artist_gid_redirect`) → `ext.artist_alias_vi`; thêm FK `artist_id → artist.id` vào `fk.yaml`
-- [ ] Tải thêm mã ISO quốc gia `P297` và `P773` (dùng ở P9)
 - [ ] Tên tiếng Việt của khu vực và ngôn ngữ (CLDR + `area_alias` locale `vi`)
 
 **P1c. Báo cáo dữ liệu**
@@ -229,7 +228,7 @@ Chạy song song được: **P3 ∥ P4** (sau P2), **P7 ∥ P6** (sau P5), **P8 
 - [ ] Lưu cache LLM và `results/` (ngoài git, ghi đường dẫn và hash)
 - [ ] Viết xong chương thực nghiệm core
 
-Chỉ bắt đầu P8/P9 sau mốc này.
+Chỉ bắt đầu P8 sau mốc này.
 
 ---
 
@@ -243,26 +242,6 @@ Chỉ bắt đầu P8/P9 sau mốc này.
 
 ---
 
-### P9. Phân giải thực thể (mở rộng)
-
-**Mục tiêu**: P/R/F1 cho luật / embedding / ML × có / không ontology, và bí danh mới đo được tác động (TK §9).
-
-- [ ] `er/gold.py`: làm sạch P434 (redirect, `multi_gold`, `dup_item`), kiểm tay 100 cặp, chia train/dev/test, mô phỏng NIL
-- [ ] Lấy nhóm U: danh sách QID nghề/lớp nhóm → truy vấn `VALUES`
-- [ ] `er/records.py`: bản ghi chuẩn hóa, quốc gia theo mã ISO (3166-1 / 3166-3)
-- [ ] `er/blocking.py`: khóa tên, MinHash LSH, ANN (384 chiều, float16, IVF-PQ); tinh khóa phổ biến; đo pair completeness / reduction ratio
-- [ ] `er/features.py`: nhóm cơ bản + nhóm ontology, có cờ thiếu; độ phổ biến từ `idx.artist_stats`
-- [ ] Kiểm chứng mâu thuẫn cứng trên dev trước khi viết luật
-- [ ] `er/matchers/`: luật R1–R3, embedding, LightGBM + logistic (hiệu chỉnh isotonic)
-- [ ] `er/assign.py`: ghép 1–1 + NIL; chạy U trên toàn bộ *M*, hậu xử lý gắn cờ `possible_dup_item` cho cặp rơi vào MBID đã có P434
-- [ ] `er/evaluate.py`: P/R/F1, PR/AUC-PR, NIL accuracy, theo tầng, ablation từng đặc trưng ontology
-- [ ] `er/enrich.py` + `er/audit.py`: sinh bí danh từ U, kiểm tay 100 cặp (Wilson CI)
-- [ ] Mô phỏng tác động lên EL: mức (a) / (b) / (c)
-
-**DoD**: bảng kết quả 3 × 2; số liệu tác động lên EL; bí danh mới chỉ nhập vào hệ thống nếu cận dưới precision ≥ 0,9.
-
----
-
 ## 4. Viết báo cáo (song song)
 
 | Khi xong | Viết chương |
@@ -271,7 +250,6 @@ Chỉ bắt đầu P8/P9 sau mốc này.
 | P3 | Benchmark |
 | P4–P5 | Phương pháp (EL, 4 cấu hình) |
 | P6 / M1 | Thực nghiệm, phân tích lỗi |
-| P9 | Mở rộng ER |
 
 ---
 
@@ -284,4 +262,4 @@ Chỉ bắt đầu P8/P9 sau mốc này.
 | Ontology phải sửa nhiều sau khi viết câu test | P3 | Ghi `CHANGELOG.md`, báo cáo trung thực trong luận văn |
 | Recall EL thấp | P4 | Bổ sung kênh ứng viên / nguồn bí danh trước khi sang P5 |
 | Chi phí API vượt dự kiến | P5 | Giảm lưới (bỏ C3-FK hoặc 1 mô hình) theo ước lượng từ dev |
-| Trễ tiến độ core | M1 | Cắt P8 trước, giữ P9 ở mức tối thiểu (luật + ML, không ANN) |
+| Trễ tiến độ core | M1 | Cắt P8, demo bằng Streamlit (P7) |
